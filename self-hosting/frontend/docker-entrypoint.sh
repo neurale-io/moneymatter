@@ -57,6 +57,31 @@ if [ -n "${BACKEND_URL-}" ]; then
       ;;
   esac
   BACKEND_URL="${BACKEND_URL%/}"
+
+  # nginx resolves a literal proxy_pass host once at startup and keeps that IP
+  # until it restarts. On platforms where a redeploy gives the backend a new
+  # private IP (Railway, Docker restarts), the proxy then points at a dead
+  # address and every /api request hangs or 502s. Putting the URL in a variable
+  # makes nginx re-resolve it per request through `resolver`, which must be the
+  # container's own DNS server: only it knows private names such as
+  # backend.railway.internal or a compose service name, while the server-wide
+  # resolver in nginx.conf is public DNS for the PostHog proxy.
+  BACKEND_RESOLVER="$(awk '/^nameserver/ { print $2; exit }' /etc/resolv.conf 2>/dev/null)"
+  BACKEND_RESOLVER="${BACKEND_RESOLVER%%\%*}"
+  case "$BACKEND_RESOLVER" in
+    *:*) BACKEND_RESOLVER="[$BACKEND_RESOLVER]" ;;
+  esac
+  if [ -n "$BACKEND_RESOLVER" ]; then
+    # With a variable and no URI part, proxy_pass forwards the original request
+    # URI unchanged, matching the literal form for a path-less BACKEND_URL.
+    BACKEND_PROXY_PASS="resolver ${BACKEND_RESOLVER} valid=10s;
+  resolver_timeout 5s;
+  set \$backend_url ${BACKEND_URL};
+  proxy_pass \$backend_url;"
+  else
+    echo "WARNING: no nameserver in /etc/resolv.conf; the backend address is resolved once at startup" >&2
+    BACKEND_PROXY_PASS="proxy_pass ${BACKEND_URL};"
+  fi
 fi
 
 # --- Runtime config shim ----------------------------------------------------
@@ -133,7 +158,7 @@ API_PROXY_INCLUDE="/etc/nginx/includes/api-proxy.conf"
 if [ -n "${BACKEND_URL-}" ]; then
   cat > "$API_PROXY_INCLUDE" <<EOF
 location /api/ {
-  proxy_pass ${BACKEND_URL};
+  ${BACKEND_PROXY_PASS}
   proxy_http_version 1.1;
   proxy_set_header Host \$host;
   proxy_set_header X-Real-IP \$remote_addr;
@@ -167,7 +192,7 @@ OAUTH_MCP_INCLUDE="/etc/nginx/includes/oauth-mcp.conf"
 if [ -n "${BACKEND_URL-}" ]; then
   cat > "$OAUTH_MCP_INCLUDE" <<EOF
 location = /mcp {
-  proxy_pass ${BACKEND_URL};
+  ${BACKEND_PROXY_PASS}
   proxy_http_version 1.1;
   proxy_set_header Host \$host;
   proxy_set_header X-Real-IP \$remote_addr;
@@ -189,48 +214,48 @@ location = /mcp/ {
 # /authorize, /token and /register on the origin root. The backend answers
 # those with 307s to their real /api/v1/auth/oauth2/* paths.
 location = /authorize {
-  proxy_pass ${BACKEND_URL};
+  ${BACKEND_PROXY_PASS}
   proxy_set_header Host \$host;
   proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
   proxy_set_header X-Forwarded-Proto \$scheme;
 }
 location = /token {
-  proxy_pass ${BACKEND_URL};
+  ${BACKEND_PROXY_PASS}
   proxy_set_header Host \$host;
   proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
   proxy_set_header X-Forwarded-Proto \$scheme;
 }
 location = /register {
-  proxy_pass ${BACKEND_URL};
+  ${BACKEND_PROXY_PASS}
   proxy_set_header Host \$host;
   proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
   proxy_set_header X-Forwarded-Proto \$scheme;
 }
 
 location = /.well-known/oauth-authorization-server {
-  proxy_pass ${BACKEND_URL};
+  ${BACKEND_PROXY_PASS}
   proxy_set_header Host \$host;
   proxy_set_header X-Forwarded-Proto \$scheme;
 }
 location = /.well-known/oauth-authorization-server/mcp {
-  proxy_pass ${BACKEND_URL};
+  ${BACKEND_PROXY_PASS}
   proxy_set_header Host \$host;
   proxy_set_header X-Forwarded-Proto \$scheme;
 }
 # RFC 8414 3.1 path-aware form: the AS issuer carries the /api/v1/auth path,
 # so clients look here (well-known segment after the host, then issuer path).
 location = /.well-known/oauth-authorization-server/api/v1/auth {
-  proxy_pass ${BACKEND_URL};
+  ${BACKEND_PROXY_PASS}
   proxy_set_header Host \$host;
   proxy_set_header X-Forwarded-Proto \$scheme;
 }
 location = /.well-known/oauth-protected-resource {
-  proxy_pass ${BACKEND_URL};
+  ${BACKEND_PROXY_PASS}
   proxy_set_header Host \$host;
   proxy_set_header X-Forwarded-Proto \$scheme;
 }
 location = /.well-known/oauth-protected-resource/mcp {
-  proxy_pass ${BACKEND_URL};
+  ${BACKEND_PROXY_PASS}
   proxy_set_header Host \$host;
   proxy_set_header X-Forwarded-Proto \$scheme;
 }
