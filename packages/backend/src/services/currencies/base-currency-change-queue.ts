@@ -4,6 +4,7 @@ import {
   type RecalculateResult,
   SSE_EVENT_TYPES,
 } from '@bt/shared/types';
+import { REDIS_KEEP_ALIVE_MS, registerIdleSleepWorker } from '@common/lib/idle-sleep';
 import { t } from '@i18n/index';
 import { LockedError } from '@js/errors';
 import { logger } from '@js/utils/logger';
@@ -32,7 +33,7 @@ const connection = {
   host: process.env.APPLICATION_REDIS_HOST,
   maxRetriesPerRequest: null,
   connectTimeout: 20000,
-  keepAlive: 10000,
+  keepAlive: REDIS_KEEP_ALIVE_MS,
   retryStrategy: (times: number) => Math.min(times * 100, 3000),
 };
 
@@ -140,6 +141,7 @@ export const baseCurrencyChangeWorker = new Worker<BaseCurrencyChangeJobData, Re
     concurrency: 1,
   },
 );
+registerIdleSleepWorker({ worker: baseCurrencyChangeWorker });
 
 baseCurrencyChangeWorker.on('completed', (job, result) => {
   emitStatus({

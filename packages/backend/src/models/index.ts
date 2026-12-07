@@ -1,3 +1,4 @@
+import { IDLE_SLEEP_ENABLED } from '@common/lib/idle-sleep';
 import { isPerfDebugEnabled, registerPerfQueryHooks } from '@common/lib/perf/perf-debug';
 import { types as pgTypes } from 'pg';
 import { Sequelize } from 'sequelize-typescript';
@@ -201,14 +202,19 @@ const sequelize = new Sequelize({
   // keep enough warm connections (`min`) and let burst connections linger
   // (`idle`) — establishing a physical Postgres connection is slow and
   // otherwise happens in the middle of user requests.
+  // Idle sleep trades that warmth for silence: no connection outlives 30s of
+  // disuse, so Postgres sees no traffic and both sides can sleep.
   pool:
     process.env.NODE_ENV === 'test'
       ? { max: 50, min: 0, evict: 10_000 }
-      : { max: 50, min: 10, idle: 30_000, evict: 60_000 },
+      : IDLE_SLEEP_ENABLED
+        ? { max: 50, min: 0, idle: 30_000, evict: 10_000 }
+        : { max: 50, min: 10, idle: 30_000, evict: 60_000 },
   // TCP keepalive stops idle pooled connections from being silently dropped by
   // intermediate networking (Docker NAT/proxy) — a dead connection is only
-  // discovered at checkout, forcing a slow reconnect inside a request.
-  dialectOptions: { keepAlive: true },
+  // discovered at checkout, forcing a slow reconnect inside a request. With
+  // idle sleep no connection stays idle long enough to need it.
+  dialectOptions: { keepAlive: !IDLE_SLEEP_ENABLED },
   logging: process.env.DB_QUERY_LOGGING === 'true',
 });
 

@@ -1,4 +1,5 @@
 import { BANK_PROVIDER_TYPE, type RecordId } from '@bt/shared/types';
+import { REDIS_KEEP_ALIVE_MS, registerIdleSleepWorker } from '@common/lib/idle-sleep';
 import { type PsuContext, requestContext } from '@common/request-context';
 import { LockedError, ServiceUnavailableError } from '@js/errors';
 import { logger } from '@js/utils/logger';
@@ -24,7 +25,7 @@ const connectionOptions = {
   host: process.env.APPLICATION_REDIS_HOST,
   maxRetriesPerRequest: null,
   connectTimeout: 20000,
-  keepAlive: 10000,
+  keepAlive: REDIS_KEEP_ALIVE_MS,
   retryStrategy: (times: number) => Math.min(times * 100, 3000),
 };
 
@@ -137,6 +138,7 @@ export const accountSyncWorker = new Worker<AccountSyncJobData>(
     maxStalledCount: 2,
   },
 );
+registerIdleSleepWorker({ worker: accountSyncWorker });
 
 accountSyncWorker.on('failed', async (job, err) => {
   if (err instanceof ServiceUnavailableError) {

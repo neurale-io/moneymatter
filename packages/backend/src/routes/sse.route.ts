@@ -1,3 +1,4 @@
+import { markIdleSleepActivity } from '@common/lib/idle-sleep';
 import { logger } from '@js/utils/logger';
 import { authenticateSession } from '@middlewares/better-auth';
 import { Router } from 'express';
@@ -43,7 +44,12 @@ router.get('/events', authenticateSession, async (req, res) => {
   sseManager.addClient({ userId, res, connectionId });
 
   const keepaliveInterval = setInterval(() => {
-    if (!res.writableEnded) res.write(': keepalive\n\n');
+    if (res.writableEnded) return;
+    res.write(': keepalive\n\n');
+    // An open tab streams this connection, so the app counts as in use: the
+    // keepalive traffic already keeps the host awake, and progress events need
+    // the background workers running.
+    markIdleSleepActivity();
   }, KEEPALIVE_INTERVAL_MS);
 
   // Registered before the first await: 'close' is one-shot, so a client that

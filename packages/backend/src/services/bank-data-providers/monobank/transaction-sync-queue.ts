@@ -1,6 +1,7 @@
 import { ACCOUNT_TYPES, TRANSACTION_TRANSFER_NATURE, TRANSACTION_TYPES } from '@bt/shared/types';
 import type { RecordId } from '@bt/shared/types';
 import { ExternalMonobankTransactionResponse } from '@bt/shared/types/external-services';
+import { REDIS_KEEP_ALIVE_MS, registerIdleSleepWorker } from '@common/lib/idle-sleep';
 import { Money } from '@common/types/money';
 import { logger } from '@js/utils/logger';
 import { SentryTraceData, withQueueProcessSpan, withQueuePublishSpan } from '@js/utils/sentry';
@@ -48,7 +49,7 @@ const connection = {
   host: process.env.APPLICATION_REDIS_HOST,
   maxRetriesPerRequest: null, // Required for BullMQ
   connectTimeout: 20000, // 20s connection timeout for slower CI environments
-  keepAlive: 10000, // Send TCP keepalive to prevent idle disconnection
+  keepAlive: REDIS_KEEP_ALIVE_MS,
   retryStrategy: (times: number) => Math.min(times * 100, 3000), // Exponential backoff, max 3s
 };
 
@@ -395,6 +396,7 @@ function createBundle(tokenHash: string): QueueBundle {
       }),
     },
   );
+  registerIdleSleepWorker({ worker });
 
   worker.on('completed', (job) => handleCompletedBatch(job));
 

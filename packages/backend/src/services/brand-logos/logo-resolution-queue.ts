@@ -1,3 +1,4 @@
+import { REDIS_KEEP_ALIVE_MS, registerIdleSleepWorker } from '@common/lib/idle-sleep';
 import { logger } from '@js/utils/logger';
 import { runAfterCommit } from '@services/common/run-after-commit';
 import { Job, Queue, Worker } from 'bullmq';
@@ -16,7 +17,7 @@ const connection = {
   host: process.env.APPLICATION_REDIS_HOST,
   maxRetriesPerRequest: null,
   connectTimeout: 20000, // 20s connection timeout for slower CI environments
-  keepAlive: 10000, // Send TCP keepalive to prevent idle disconnection
+  keepAlive: REDIS_KEEP_ALIVE_MS,
   retryStrategy: (times: number) => Math.min(times * 100, 3000), // Exponential backoff, max 3s
 };
 
@@ -76,6 +77,7 @@ export const logoResolutionWorker = new Worker<LogoResolutionJobData>(
     },
   },
 );
+registerIdleSleepWorker({ worker: logoResolutionWorker });
 
 logoResolutionWorker.on('failed', (job, err) => {
   // BullMQ fires `failed` per attempt; finishedOn is set only once it stops retrying (incl. UnrecoverableError).
