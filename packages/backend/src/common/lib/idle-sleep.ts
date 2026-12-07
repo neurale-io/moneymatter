@@ -13,6 +13,9 @@ import { logger } from '@js/utils/logger';
  *   wait in Redis until then.
  * - Redis and Postgres connections send no TCP keepalive probes, and the
  *   Postgres pool keeps no idle connections.
+ * - The Redis server must not probe either: run it with `--tcp-keepalive 0`
+ *   (its default sends a probe per client connection every 300s, and each
+ *   probe makes the backend answer).
  *
  * Trade-off: cron-driven work and queued jobs only run while the app is awake.
  */
@@ -20,8 +23,13 @@ export const IDLE_SLEEP_ENABLED = process.env.IDLE_SLEEP_ENABLED === 'true';
 
 const DEFAULT_IDLE_AFTER_MS = 5 * 60_000;
 
-/** TCP keepalive initial delay for ioredis connections. ioredis treats 0 as "no keepalive". */
-export const REDIS_KEEP_ALIVE_MS = IDLE_SLEEP_ENABLED ? 0 : 10_000;
+/**
+ * TCP keepalive initial delay for ioredis connections. ioredis enables keepalive
+ * for any number, 0 included (0 means the OS default delay), and offers no way to
+ * turn it off. Under idle sleep it is therefore the largest idle time Linux
+ * accepts (TCP_KEEPIDLE caps at 32767s, ~9h), far past a host's sleep window.
+ */
+export const REDIS_KEEP_ALIVE_MS = IDLE_SLEEP_ENABLED ? 32_767_000 : 10_000;
 
 /** The slice of a BullMQ Worker that idle sleep drives. */
 interface PausableWorker {
