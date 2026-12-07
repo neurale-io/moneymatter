@@ -1,5 +1,6 @@
 import './bootstrap';
 
+import { REDIS_KEEP_ALIVE_MS } from '@common/lib/idle-sleep';
 import { logger } from '@js/utils/logger';
 import Redis from 'ioredis';
 
@@ -16,7 +17,7 @@ export const redisClient = new Redis({
   lazyConnect: true,
   maxRetriesPerRequest: 3,
   connectTimeout: 20000, // 20s connection timeout for slower CI environments
-  keepAlive: 10000, // Send TCP keepalive to prevent idle disconnection
+  keepAlive: REDIS_KEEP_ALIVE_MS,
   retryStrategy: (times) => Math.min(times * 100, 3000), // Exponential backoff, max 3s
 });
 

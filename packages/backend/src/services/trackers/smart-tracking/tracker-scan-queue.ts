@@ -4,6 +4,7 @@ import {
   type TrackerScanStatus,
   type TrackerScanStatusPayload,
 } from '@bt/shared/types';
+import { REDIS_KEEP_ALIVE_MS, registerIdleSleepWorker } from '@common/lib/idle-sleep';
 import { logger } from '@js/utils/logger';
 import { SentryTraceData, withQueueProcessSpan, withQueuePublishSpan } from '@js/utils/sentry';
 import Trackers from '@models/trackers.model';
@@ -20,7 +21,7 @@ const connection = {
   host: process.env.APPLICATION_REDIS_HOST,
   maxRetriesPerRequest: null,
   connectTimeout: 20000,
-  keepAlive: 10000,
+  keepAlive: REDIS_KEEP_ALIVE_MS,
   retryStrategy: (times: number) => Math.min(times * 100, 3000),
 };
 
@@ -75,6 +76,7 @@ export const trackerScanWorker = new Worker<TrackerScanJobData>(
     }),
   { connection, concurrency: 3 },
 );
+registerIdleSleepWorker({ worker: trackerScanWorker });
 
 trackerScanWorker.on('completed', async (job, result) => {
   await notifyOwner({ payload: { trackerId: job.data.trackerId, status: 'done', ...result } });

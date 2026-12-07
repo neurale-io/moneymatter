@@ -1,3 +1,4 @@
+import { markIdleSleepActivity } from '@common/lib/idle-sleep';
 import { isPerfDebugEnabled, perfDebugMiddleware } from '@common/lib/perf/perf-debug';
 import { resolveTrustedProxies, TRUSTED_PROXIES_ENV } from '@config/trusted-proxies';
 import { logger } from '@js/utils/logger';
@@ -23,6 +24,12 @@ export function setupMiddleware(app: Express) {
   app.set('trust proxy', resolveTrustedProxies({ raw: process.env[TRUSTED_PROXIES_ENV] }));
 
   app.use(requestIdMiddleware);
+
+  // Any request is activity: keeps (or wakes) the background workers under idle sleep.
+  app.use((_req, _res, next) => {
+    markIdleSleepActivity();
+    next();
+  });
 
   app.use(setClientIpHeaderMiddleware);
 

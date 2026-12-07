@@ -1,3 +1,4 @@
+import { REDIS_KEEP_ALIVE_MS, registerIdleSleepWorker } from '@common/lib/idle-sleep';
 import { logger } from '@js/utils/logger';
 import { SentryTraceData, withQueueProcessSpan, withQueuePublishSpan } from '@js/utils/sentry';
 import { connection } from '@models/index';
@@ -23,7 +24,7 @@ const redisConnection = {
   host: process.env.APPLICATION_REDIS_HOST,
   maxRetriesPerRequest: null as null,
   connectTimeout: 20000,
-  keepAlive: 10000,
+  keepAlive: REDIS_KEEP_ALIVE_MS,
   retryStrategy: (times: number) => Math.min(times * 100, 3000),
 };
 
@@ -135,6 +136,7 @@ export const subscriptionReminderEmailWorker = new Worker<SubscriptionReminderEm
     concurrency: 3,
   },
 );
+registerIdleSleepWorker({ worker: subscriptionReminderEmailWorker });
 
 subscriptionReminderEmailWorker.on('completed', (job) => {
   logger.info(`[Subscription Reminder Email] Job ${job.id} completed`);

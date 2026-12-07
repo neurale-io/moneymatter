@@ -1,4 +1,5 @@
 import { CATEGORIZATION_TRIGGER } from '@bt/shared/types';
+import { REDIS_KEEP_ALIVE_MS, registerIdleSleepWorker } from '@common/lib/idle-sleep';
 import { logger } from '@js/utils/logger';
 import { SentryTraceData, withQueueProcessSpan, withQueuePublishSpan } from '@js/utils/sentry';
 import { redisClient } from '@root/redis-client';
@@ -25,7 +26,7 @@ const connection = {
   host: process.env.APPLICATION_REDIS_HOST,
   maxRetriesPerRequest: null, // Required for BullMQ
   connectTimeout: 20000, // 20s connection timeout for slower CI environments
-  keepAlive: 10000, // Send TCP keepalive to prevent idle disconnection
+  keepAlive: REDIS_KEEP_ALIVE_MS,
   retryStrategy: (times: number) => Math.min(times * 100, 3000), // Exponential backoff, max 3s
 };
 
@@ -113,6 +114,7 @@ export const categorizationWorker = new Worker<CategorizationJobData>(
     concurrency: 5,
   },
 );
+registerIdleSleepWorker({ worker: categorizationWorker });
 
 // Worker event listeners
 categorizationWorker.on('completed', async (job, result) => {

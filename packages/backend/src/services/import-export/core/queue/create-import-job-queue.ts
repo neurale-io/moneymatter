@@ -1,4 +1,5 @@
 import { ImportJobFailure, SSEEventPayload, SSEEventType } from '@bt/shared/types';
+import { REDIS_KEEP_ALIVE_MS, registerIdleSleepWorker } from '@common/lib/idle-sleep';
 import { t } from '@i18n/index';
 import { logger } from '@js/utils/logger';
 import { SentryTraceData, withQueueProcessSpan, withQueuePublishSpan } from '@js/utils/sentry';
@@ -199,7 +200,7 @@ export function createImportJobQueue<
     host: process.env.APPLICATION_REDIS_HOST,
     maxRetriesPerRequest: null,
     connectTimeout: 20000,
-    keepAlive: 10000,
+    keepAlive: REDIS_KEEP_ALIVE_MS,
     retryStrategy: (times: number) => Math.min(times * 100, 3000),
   };
 
@@ -312,6 +313,7 @@ export function createImportJobQueue<
       maxStalledCount: 0,
     },
   );
+  registerIdleSleepWorker({ worker });
 
   worker.on('completed', (job, result) => {
     sendProgress({
