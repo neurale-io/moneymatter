@@ -58,60 +58,44 @@ if [ -n "${BACKEND_URL-}" ]; then
   esac
   BACKEND_URL="${BACKEND_URL%/}"
 
-  BACKEND_SCHEME="${BACKEND_URL%%://*}"
-  BACKEND_HOSTPORT="${BACKEND_URL#*://}"
-  case "$BACKEND_HOSTPORT" in
+  case "${BACKEND_URL#*://}" in
     */*)
       echo "ERROR: BACKEND_URL must be an origin without a path (got: $BACKEND_URL)" >&2
       exit 1
       ;;
   esac
-  case "$BACKEND_HOSTPORT" in
-    \[*\]:* | *:*[!]]) BACKEND_HOST="${BACKEND_HOSTPORT%:*}" ;;
-    *)
-      BACKEND_HOST="$BACKEND_HOSTPORT"
-      [ "$BACKEND_SCHEME" = "https" ] && BACKEND_HOSTPORT="${BACKEND_HOSTPORT}:443" || BACKEND_HOSTPORT="${BACKEND_HOSTPORT}:80"
-      ;;
-  esac
 
-  # The backend is an upstream block so that:
-  # - its address is re-resolved (`resolve`): nginx otherwise resolves it once at
-  #   startup, and a redeploy that gives the backend a new private IP (Railway,
-  #   Docker restarts) leaves the proxy on a dead address. The resolver must be
-  #   the container's own DNS server: only it knows private names such as
-  #   backend.railway.internal or a compose service name, while the server-wide
-  #   resolver in nginx.conf is public DNS for the PostHog proxy.
-  # - one refused connect never locks it out (`max_fails=0`): nginx's default
-  #   disables a failed upstream for 10s, so a backend that is waking from sleep
-  #   (scale-to-zero hosts refuse the first connect) stayed unreachable for 10s
-  #   after it was up.
+  # nginx resolves a literal proxy_pass host once at startup and keeps that IP
+  # until it restarts, so a redeploy that gives the backend a new private IP
+  # (Railway, Docker restarts) leaves the proxy on a dead address. With the URL
+  # in a variable, nginx resolves it when a request arrives (cached `valid`),
+  # through the container's own DNS server: only it knows private names such as
+  # backend.railway.internal or a compose service name, while the server-wide
+  # resolver in nginx.conf is public DNS for the PostHog proxy.
+  #
+  # Abolished alternative: an upstream block with `server ... resolve`. It
+  # re-resolves on a timer even with no traffic, and those DNS queries alone
+  # keep a scale-to-zero host from ever sleeping the frontend.
   BACKEND_RESOLVER="$(awk '/^nameserver/ { print $2; exit }' /etc/resolv.conf 2>/dev/null)"
   BACKEND_RESOLVER="${BACKEND_RESOLVER%%\%*}"
   case "$BACKEND_RESOLVER" in
     *:*) BACKEND_RESOLVER="[$BACKEND_RESOLVER]" ;;
   esac
-  case "$BACKEND_HOST" in
-    \[* | [0-9]*.[0-9]*.[0-9]*.[0-9]*) BACKEND_RESOLVE_LINES="" ;;
-    *)
-      if [ -n "$BACKEND_RESOLVER" ]; then
-        BACKEND_RESOLVE_LINES="resolver ${BACKEND_RESOLVER} valid=10s;
-  resolver_timeout 5s;"
-        BACKEND_SERVER_RESOLVE="resolve"
-      else
-        echo "WARNING: no nameserver in /etc/resolv.conf; the backend address is resolved once at startup" >&2
-      fi
-      ;;
-  esac
-
-  # Without a path in proxy_pass, nginx forwards the original request URI
-  # unchanged. A connect that never reached the backend is answered by
-  # @backend_waking (see the api proxy include).
-  BACKEND_PROXY_PASS="proxy_pass ${BACKEND_SCHEME}://mm_backend;
+  # A connect that never reached the backend (refused while it wakes, or nginx
+  # still holding it disabled after such a refusal) is answered by
+  # @backend_waking with a 503 the SPA retries (see the api proxy include).
+  if [ -n "$BACKEND_RESOLVER" ]; then
+    # With a variable and no URI part, proxy_pass forwards the original request
+    # URI unchanged, matching the literal form for a path-less BACKEND_URL.
+    BACKEND_PROXY_PASS="resolver ${BACKEND_RESOLVER} valid=10s;
+  resolver_timeout 5s;
+  set \$backend_url ${BACKEND_URL};
+  proxy_pass \$backend_url;
   error_page 502 = @backend_waking;"
-  if [ "$BACKEND_SCHEME" = "https" ]; then
-    BACKEND_PROXY_PASS="${BACKEND_PROXY_PASS}
-  proxy_ssl_server_name on;
-  proxy_ssl_name ${BACKEND_HOST};"
+  else
+    echo "WARNING: no nameserver in /etc/resolv.conf; the backend address is resolved once at startup" >&2
+    BACKEND_PROXY_PASS="proxy_pass ${BACKEND_URL};
+  error_page 502 = @backend_waking;"
   fi
 fi
 
@@ -186,17 +170,11 @@ envsubst '$CSP_EXTRA_CONNECT $CSP_EXTRA_FORM_ACTION $CSP_EXTRA_ANALYTICS $CSP_PL
 # An unconditional proxy_pass to an unresolvable host crashes nginx at startup,
 # so deployments that talk to the API cross-origin get an empty include.
 API_PROXY_INCLUDE="/etc/nginx/includes/api-proxy.conf"
-# http-level part (upstream + map), included from nginx.conf's http block.
-BACKEND_HTTP_INCLUDE="/etc/nginx/includes/http/backend-upstream.conf"
+# http-level part (a map), included from nginx.conf's http block.
+BACKEND_HTTP_INCLUDE="/etc/nginx/includes/http/backend-waking.conf"
 mkdir -p "$(dirname "$BACKEND_HTTP_INCLUDE")"
 if [ -n "${BACKEND_URL-}" ]; then
   cat > "$BACKEND_HTTP_INCLUDE" <<EOF
-upstream mm_backend {
-  zone mm_backend 64k;
-  ${BACKEND_RESOLVE_LINES-}
-  server ${BACKEND_HOSTPORT} ${BACKEND_SERVER_RESOLVE-} max_fails=0;
-}
-
 # "-" for every attempt: no connection to the backend was ever made, so the
 # request cannot have run there and the client may safely send it again.
 map \$upstream_connect_time \$mm_backend_unreachable {
