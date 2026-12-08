@@ -1,3 +1,4 @@
+import { ensureIdleSleepAwake } from '@common/lib/idle-sleep';
 import { LockedError } from '@js/errors';
 import { logger } from '@js/utils';
 import { CronJob } from 'cron';
@@ -52,6 +53,8 @@ export const createScheduledSync = <TResult extends object, TParams = void>(
     logger.info(`Starting ${source.toLowerCase()} ${name}...`);
     const startedAt = Date.now();
     try {
+      // Under idle sleep the Redis connections may be closed between requests.
+      await ensureIdleSleepAwake();
       const result = await run(params);
       logger.info(`${source} ${name} completed`, { ...summarize(result), durationMs: Date.now() - startedAt });
       return result;
