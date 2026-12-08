@@ -1,4 +1,4 @@
-import { markIdleSleepActivity } from '@common/lib/idle-sleep';
+import { ensureIdleSleepAwake } from '@common/lib/idle-sleep';
 import { isPerfDebugEnabled, perfDebugMiddleware } from '@common/lib/perf/perf-debug';
 import { resolveTrustedProxies, TRUSTED_PROXIES_ENV } from '@config/trusted-proxies';
 import { logger } from '@js/utils/logger';
@@ -25,10 +25,11 @@ export function setupMiddleware(app: Express) {
 
   app.use(requestIdMiddleware);
 
-  // Any request is activity: keeps (or wakes) the background workers under idle sleep.
+  // Any request is activity under idle sleep. When the app was idle, the request
+  // waits here until Redis connections are reopened, so no handler runs against
+  // a closed one. A no-op without idle sleep.
   app.use((_req, _res, next) => {
-    markIdleSleepActivity();
-    next();
+    ensureIdleSleepAwake().then(() => next(), next);
   });
 
   app.use(setClientIpHeaderMiddleware);

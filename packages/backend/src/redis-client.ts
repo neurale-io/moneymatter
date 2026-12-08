@@ -1,6 +1,6 @@
 import './bootstrap';
 
-import { REDIS_KEEP_ALIVE_MS } from '@common/lib/idle-sleep';
+import { REDIS_KEEP_ALIVE_MS, registerIdleSleepRedisClient } from '@common/lib/idle-sleep';
 import { logger } from '@js/utils/logger';
 import Redis from 'ioredis';
 
@@ -20,6 +20,8 @@ export const redisClient = new Redis({
   keepAlive: REDIS_KEEP_ALIVE_MS,
   retryStrategy: (times) => Math.min(times * 100, 3000), // Exponential backoff, max 3s
 });
+
+registerIdleSleepRedisClient({ getClient: async () => redisClient });
 
 // ioredis emits error events that need handling to prevent crashes
 redisClient.on('error', (error: Error) => {
