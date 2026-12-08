@@ -1,5 +1,6 @@
 import { IDLE_SLEEP_ENABLED } from '@common/lib/idle-sleep';
 import { isPerfDebugEnabled, registerPerfQueryHooks } from '@common/lib/perf/perf-debug';
+import { retryWhileWaking } from '@common/lib/wake-retry';
 import { types as pgTypes } from 'pg';
 import { Sequelize } from 'sequelize-typescript';
 
@@ -217,6 +218,18 @@ const sequelize = new Sequelize({
   dialectOptions: { keepAlive: !IDLE_SLEEP_ENABLED },
   logging: process.env.DB_QUERY_LOGGING === 'true',
 });
+
+// Idle sleep: Postgres may be asleep when the next connection opens. Every
+// query and transaction acquires its connection here (Sequelize's own `retry`
+// option skips transactions), so a refused connect is retried while it wakes.
+if (IDLE_SLEEP_ENABLED) {
+  const connectionManager = sequelize.connectionManager as unknown as {
+    getConnection: (options?: unknown) => Promise<unknown>;
+  };
+  const getConnection = connectionManager.getConnection.bind(connectionManager);
+  connectionManager.getConnection = (options) =>
+    retryWhileWaking({ fn: () => getConnection(options), label: 'postgres' });
+}
 
 // Opt-in (PERF_DEBUG=true): count + time each query against the in-flight request.
 if (isPerfDebugEnabled) {
