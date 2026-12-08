@@ -1,4 +1,5 @@
 import { API_HTTP, API_VER } from '@/api/api-base-url';
+import { fetchWhileBackendWakes } from '@/api/fetch-while-backend-wakes';
 import { getCurrentLocale } from '@/i18n';
 import { passkeyClient } from '@better-auth/passkey/client';
 import { createAuthClient } from 'better-auth/vue';
@@ -29,6 +30,9 @@ export const authClient = createAuthClient({
   plugins: [passkeyClient()],
   // Send current locale to backend for locale-aware operations (e.g., category creation)
   fetchOptions: {
+    // Session checks and sign-in are often the first requests after the backend
+    // slept; wait for it like the rest of the API instead of failing them.
+    customFetchImpl: (input, init) => fetchWhileBackendWakes({ input, init }),
     headers: {
       // Use a getter function to get the current locale at request time
       get 'Accept-Language'() {

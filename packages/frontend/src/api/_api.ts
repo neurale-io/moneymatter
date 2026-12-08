@@ -1,4 +1,5 @@
 import { API_HTTP, API_VER } from '@/api/api-base-url';
+import { fetchWhileBackendWakes } from '@/api/fetch-while-backend-wakes';
 import { ApiBaseError } from '@/common/types';
 import { NotificationType, useNotificationCenter } from '@/components/notification-center';
 import { useBaseCurrencyChangeStatus } from '@/composable/use-base-currency-change-status';
@@ -257,7 +258,7 @@ class ApiCaller {
     const isSilent = opts.options?.silent ?? false;
 
     try {
-      result = await fetch(url, config);
+      result = await fetchWhileBackendWakes({ input: url, init: config });
     } catch (e) {
       // Caller-initiated abort (signal) – rethrow silently so the caller can
       // discard the in-flight request without showing a network error toast.
