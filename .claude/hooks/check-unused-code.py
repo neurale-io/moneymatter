@@ -17,6 +17,12 @@ project_dir = os.environ.get("CLAUDE_PROJECT_DIR", "")
 if not project_dir:
     exit(0)
 
+# Without installed packages knip cannot load the workspace configs: it exits
+# non-zero with load errors instead of findings, and blocking on that output
+# loops until the turn is force-ended (fresh clones, cloud sandboxes).
+if not os.path.isdir(os.path.join(project_dir, "node_modules")):
+    exit(0)
+
 try:
     payload = json.load(sys.stdin)
 except (json.JSONDecodeError, ValueError):
