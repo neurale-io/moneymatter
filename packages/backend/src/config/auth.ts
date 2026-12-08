@@ -3,6 +3,8 @@ import { oauthProvider } from '@better-auth/oauth-provider';
 import { passkey } from '@better-auth/passkey';
 import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from '@bt/shared/const/auth';
 import { OAUTH_PROVIDER, SocialOAuthProvider } from '@bt/shared/types';
+import { IDLE_SLEEP_ENABLED } from '@common/lib/idle-sleep';
+import { retryWhileWaking } from '@common/lib/wake-retry';
 import { EnvVar, isEnvConfigured } from '@common/utils/env';
 import { getAppleClientSecretFromEnv } from '@config/apple-client-secret';
 import { nativeAppPlugin } from '@config/auth-hooks/native-app-plugin';
@@ -28,7 +30,7 @@ import bcrypt from 'bcryptjs';
 import { APIError, betterAuth } from 'better-auth';
 import { genericOAuth, jwt } from 'better-auth/plugins';
 import { randomUUID } from 'node:crypto';
-import { Pool } from 'pg';
+import { Pool, type PoolClient } from 'pg';
 
 // Fail-fast: AUTH_ORIGIN must be set in production. Without it, OAuth error
 // redirects, login/consent pages, and trusted origins all fall back to
@@ -55,6 +57,25 @@ const pool = new Pool({
 
 // Without a listener, an idle client killed by Postgres (e.g. DB restart) crashes the process.
 pool.on('error', (error) => logger.error({ message: 'better-auth pg pool idle client error', error }));
+
+// Idle sleep: Postgres may be asleep when the next auth query needs a client.
+// pg-pool's own query() goes through connect() with a callback, so both call
+// styles are covered by retrying the promise form underneath.
+if (IDLE_SLEEP_ENABLED) {
+  const connectOnce = pool.connect.bind(pool) as () => Promise<PoolClient>;
+  const connectWithRetry = (
+    callback?: (error: Error | undefined, client?: PoolClient, done?: (releaseError?: Error) => void) => void,
+  ) => {
+    const attempt = retryWhileWaking({ fn: connectOnce, label: 'postgres (auth pool)' });
+    if (!callback) return attempt;
+    attempt.then(
+      (client) => callback(undefined, client, (releaseError) => client.release(releaseError)),
+      (error: Error) => callback(error, undefined, () => {}),
+    );
+    return undefined;
+  };
+  pool.connect = connectWithRetry as unknown as typeof pool.connect;
+}
 
 // In dev mode, trust the common localhost variants of the frontend port so a
 // self-host setup with a misconfigured ALLOWED_ORIGINS still completes auth.
